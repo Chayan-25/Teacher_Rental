@@ -13,6 +13,7 @@ import com.teacherrental.domain.model.BookingStatus
 import com.teacherrental.domain.model.PlatformSettings
 import com.teacherrental.domain.model.Review
 import com.teacherrental.domain.model.Teacher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,7 +30,8 @@ data class BookingUiState(
     val selectedSubject: String = "",
     val feedbackMessage: String? = null,
     val isFeedbackError: Boolean = false,
-    val isSubmitting: Boolean = false
+    val isSubmitting: Boolean = false,
+    val checkoutTeacher: Teacher? = null
 )
 
 class BookingViewModel : ViewModel() {
@@ -54,6 +56,7 @@ class BookingViewModel : ViewModel() {
     fun selectDuration(hours: Double) = _uiState.update { it.copy(selectedDuration = hours) }
     fun selectSubject(subject: String) = _uiState.update { it.copy(selectedSubject = subject) }
     fun clearFeedback() = _uiState.update { it.copy(feedbackMessage = null, isFeedbackError = false) }
+    fun dismissCheckout() = _uiState.update { it.copy(checkoutTeacher = null) }
 
     fun bookTeacher(activity: Activity?, teacher: Teacher) {
         val state = _uiState.value
@@ -67,19 +70,10 @@ class BookingViewModel : ViewModel() {
         val time = state.selectedTime.ifBlank { teacher.availableSlots.firstOrNull() ?: "05:30 PM" }
 
         val firebaseRepo = AppModule.bookingRepository as? FirebaseBookingRepository
-        if (firebaseRepo != null) {
+        if (firebaseRepo != null && RazorpayPaymentClient.isConfigured()) {
             if (activity == null) {
                 _uiState.update {
                     it.copy(feedbackMessage = "Unable to launch Razorpay checkout right now.", isFeedbackError = true)
-                }
-                return
-            }
-            if (!RazorpayPaymentClient.isConfigured()) {
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = "Razorpay backend not connected yet. Deploy payment-backend/ on Vercel and set PAYMENT_BACKEND_URL + RAZORPAY_KEY_ID in gradle.properties.",
-                        isFeedbackError = true
-                    )
                 }
                 return
             }
@@ -163,9 +157,20 @@ class BookingViewModel : ViewModel() {
             return
         }
 
-        // Local preview mode (no google-services.json)
+        // Free Spark / Preview mode: open the polished in-app demo checkout modal (no real money charged).
+        _uiState.update { it.copy(checkoutTeacher = teacher, feedbackMessage = null, isFeedbackError = false) }
+    }
+
+    fun confirmDemoCheckout(teacher: Teacher, paymentMethod: String) {
+        val state = _uiState.value
+        val student = currentUser.value ?: return
+        val subject = state.selectedSubject.ifBlank { teacher.subjects.firstOrNull() ?: "General" }
+        val date = state.selectedDate.ifBlank { teacher.availableDates.firstOrNull() ?: "Today" }
+        val time = state.selectedTime.ifBlank { teacher.availableSlots.firstOrNull() ?: "05:30 PM" }
+
         viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true, feedbackMessage = null, isFeedbackError = false) }
+            _uiState.update { it.copy(isSubmitting = true) }
+            delay(900)
             val result = AppModule.bookSessionUseCase(
                 studentId = student.uid,
                 studentName = student.name,
@@ -181,11 +186,13 @@ class BookingViewModel : ViewModel() {
                 when (result) {
                     is AppResult.Success -> it.copy(
                         isSubmitting = false,
-                        feedbackMessage = "Booked ${result.data.subject} with ${teacher.name} (${result.data.date} at ${result.data.time})!",
+                        checkoutTeacher = null,
+                        feedbackMessage = "Demo payment ($paymentMethod) recorded! Booked ${result.data.subject} with ${teacher.name} ($date at $time).",
                         isFeedbackError = false
                     )
                     is AppResult.Error -> it.copy(
                         isSubmitting = false,
+                        checkoutTeacher = null,
                         feedbackMessage = result.message,
                         isFeedbackError = true
                     )

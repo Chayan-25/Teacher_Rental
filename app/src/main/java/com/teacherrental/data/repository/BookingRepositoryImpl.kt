@@ -3,13 +3,19 @@ package com.teacherrental.data.repository
 import com.teacherrental.core.common.AppResult
 import com.teacherrental.domain.model.Booking
 import com.teacherrental.domain.model.BookingStatus
+import com.teacherrental.domain.model.ChatMessage
 import com.teacherrental.domain.model.Payment
 import com.teacherrental.domain.model.PaymentStatus
 import com.teacherrental.domain.model.PayoutRequest
 import com.teacherrental.domain.model.PayoutStatus
 import com.teacherrental.domain.model.Review
 import com.teacherrental.domain.repository.BookingRepository
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class BookingRepositoryImpl : BookingRepository {
     override val bookings: StateFlow<List<Booking>> = InMemoryDataStore.bookings
@@ -58,7 +64,9 @@ class BookingRepositoryImpl : BookingRepository {
             status = PaymentStatus.PAID,
             createdAt = "Just now",
             teacherId = teacherId,
-            studentId = studentId
+            studentId = studentId,
+            gatewayOrderId = "demo_order_$id",
+            gatewayPaymentId = "demo_pay_${(100000..999999).random()}"
         )
         InMemoryDataStore.payments.value = listOf(payment) + InMemoryDataStore.payments.value
         return AppResult.Success(booking)
@@ -69,7 +77,7 @@ class BookingRepositoryImpl : BookingRepository {
         InMemoryDataStore.bookings.value = InMemoryDataStore.bookings.value.map {
             if (it.bookingId == bookingId) {
                 val link = if (status == BookingStatus.CONFIRMED && it.meetingLink == null) {
-                    "https://meet.teacherrental.app/$bookingId"
+                    "https://meet.jit.si/TeacherRental-$bookingId"
                 } else it.meetingLink
                 it.copy(status = status, meetingLink = link).also { updated -> result = updated }
             } else it
@@ -93,11 +101,46 @@ class BookingRepositoryImpl : BookingRepository {
     }
 
     override suspend fun generateMeetingLink(bookingId: String): AppResult<String> {
-        val link = "https://meet.teacherrental.app/$bookingId-${(10..99).random()}"
+        val link = "https://meet.jit.si/TeacherRental-$bookingId-${(100..999).random()}"
         InMemoryDataStore.bookings.value = InMemoryDataStore.bookings.value.map {
             if (it.bookingId == bookingId) it.copy(meetingLink = link) else it
         }
         return AppResult.Success(link)
+    }
+
+    override suspend fun setMeetingLink(bookingId: String, link: String): AppResult<String> {
+        val trimmed = link.trim()
+        InMemoryDataStore.bookings.value = InMemoryDataStore.bookings.value.map {
+            if (it.bookingId == bookingId) it.copy(meetingLink = trimmed) else it
+        }
+        return AppResult.Success(trimmed)
+    }
+
+    override fun observeMessages(bookingId: String): Flow<List<ChatMessage>> =
+        InMemoryDataStore.chatMessages.map { list ->
+            list.filter { it.bookingId == bookingId }.sortedBy { it.timestampMillis }
+        }
+
+    override suspend fun sendMessage(
+        bookingId: String,
+        senderId: String,
+        senderName: String,
+        senderRole: String,
+        text: String
+    ): AppResult<Unit> {
+        val timeLabel = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+        val msg = ChatMessage(
+            messageId = "msg_${System.currentTimeMillis()}",
+            bookingId = bookingId,
+            senderId = senderId,
+            senderName = senderName,
+            senderRole = senderRole,
+            text = text.trim(),
+            timestampMillis = System.currentTimeMillis(),
+            timeLabel = timeLabel
+        )
+        InMemoryDataStore.chatMessages.value = InMemoryDataStore.chatMessages.value + msg
+        return AppResult.Success(Unit)
     }
 
     override suspend fun rateTeacher(bookingId: String, review: Review): AppResult<Unit> {

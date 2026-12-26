@@ -23,17 +23,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -55,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.teacherrental.core.ui.components.AvailabilityPill
+import com.teacherrental.core.ui.components.BookingChatDialog
 import com.teacherrental.core.ui.components.FullWidthAppButton
 import com.teacherrental.core.ui.components.UserAvatarBadge
 import com.teacherrental.core.ui.theme.AvailableGreen
@@ -77,6 +84,7 @@ fun BookingScreen(
     val state by viewModel.uiState.collectAsState()
     val allBookings by viewModel.bookings.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val currentUser by viewModel.currentUser.collectAsState()
     val teacher = initialTeacherId?.let { viewModel.getTeacher(it) }
     val context = LocalContext.current
 
@@ -84,6 +92,7 @@ fun BookingScreen(
     var rescheduleBooking by remember { mutableStateOf<Booking?>(null) }
     var reportTeacherName by remember { mutableStateOf<String?>(null) }
     var joinedMeetingLink by remember { mutableStateOf<String?>(null) }
+    var chatBooking by remember { mutableStateOf<Booking?>(null) }
 
     Column(
         modifier = Modifier
@@ -168,7 +177,8 @@ fun BookingScreen(
             filteredBookings.forEach { booking ->
                 StudentBookingCard(
                     booking = booking,
-                    onJoinClass = { joinedMeetingLink = booking.meetingLink ?: "https://meet.teacherrental.app/${booking.bookingId}" },
+                    onJoinClass = { joinedMeetingLink = booking.meetingLink ?: "https://meet.jit.si/TeacherRental-${booking.bookingId}" },
+                    onChat = { chatBooking = booking },
                     onCancel = { viewModel.cancelBooking(booking.bookingId) },
                     onReschedule = { rescheduleBooking = booking },
                     onRate = { rateDialogBooking = booking },
@@ -305,18 +315,126 @@ fun BookingScreen(
     joinedMeetingLink?.let { link ->
         AlertDialog(
             onDismissRequest = { joinedMeetingLink = null },
-            title = { Text("Online Classroom Ready") },
-            text = { Text("Joining encrypted classroom:\n$link") },
+            title = { Text("Live Classroom Ready") },
+            text = { Text("Open this video classroom (Jitsi Meet / teacher link) in your browser:\n$link") },
             confirmButton = {
                 TextButton(onClick = {
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
                     }
                     joinedMeetingLink = null
-                }) { Text("Open Meeting Link") }
+                }) { Text("Join Video Call") }
             },
             dismissButton = {
                 TextButton(onClick = { joinedMeetingLink = null }) { Text("Close") }
+            }
+        )
+    }
+
+    // In-App Real-Time Booking Chat Dialog
+    chatBooking?.let { target ->
+        val user = currentUser
+        BookingChatDialog(
+            booking = target,
+            currentUserId = user?.uid ?: target.studentId,
+            currentUserName = user?.name ?: target.studentName,
+            currentUserRole = "STUDENT",
+            onDismiss = { chatBooking = null }
+        )
+    }
+
+    // Demo Payment Checkout Dialog (used when no paid external Razorpay backend is configured)
+    state.checkoutTeacher?.let { checkoutTeacher ->
+        val subject = state.selectedSubject.ifBlank { checkoutTeacher.subjects.firstOrNull() ?: "General" }
+        val date = state.selectedDate.ifBlank { checkoutTeacher.availableDates.firstOrNull() ?: "Today" }
+        val time = state.selectedTime.ifBlank { checkoutTeacher.availableSlots.firstOrNull() ?: "05:30 PM" }
+        val totalCost = checkoutTeacher.hourlyRate * state.selectedDuration
+        var selectedMethod by remember { mutableStateOf("UPI") }
+        val methods = listOf(
+            "UPI" to Icons.Outlined.Payments,
+            "Credit / Debit Card" to Icons.Outlined.CreditCard,
+            "Netbanking" to Icons.Outlined.AccountBalance
+        )
+
+        AlertDialog(
+            onDismissRequest = { if (!state.isSubmitting) viewModel.dismissCheckout() },
+            title = {
+                Column {
+                    Text("Checkout")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = WarningAmber.copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = "Demo Mode — no real money charged",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("$subject with ${checkoutTeacher.name}", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "$date at $time • ${state.selectedDuration} hr",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Total Payable", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            DateUtils.formatCurrency(totalCost),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = PrimaryBlue
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("Select Payment Method", style = MaterialTheme.typography.labelLarge)
+                    methods.forEach { (label, icon) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selectedMethod == label) PrimaryBlue.copy(alpha = 0.09f) else SurfaceCardLight,
+                            border = BorderStroke(1.dp, if (selectedMethod == label) PrimaryBlue else BorderLight),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedMethod == label,
+                                    onClick = { selectedMethod = label }
+                                )
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = PrimaryBlue)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.isSubmitting,
+                    onClick = { viewModel.confirmDemoCheckout(checkoutTeacher, selectedMethod) }
+                ) {
+                    Text(if (state.isSubmitting) "Processing..." else "Pay ${DateUtils.formatCurrency(totalCost)}")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !state.isSubmitting,
+                    onClick = viewModel::dismissCheckout
+                ) { Text("Cancel") }
             }
         )
     }
@@ -492,6 +610,7 @@ private fun TeacherBookingContent(
 private fun StudentBookingCard(
     booking: Booking,
     onJoinClass: () -> Unit,
+    onChat: () -> Unit,
     onCancel: () -> Unit,
     onReschedule: () -> Unit,
     onRate: () -> Unit,
@@ -509,10 +628,10 @@ private fun StudentBookingCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("${booking.subject} • ${booking.teacherName}", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "${booking.date} at ${booking.time} (${booking.durationHours} hr)",
+                        "${booking.date} at ${booking.time} (${booking.durationHours} hr) • ${DateUtils.formatCurrency(booking.totalAmount)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -531,7 +650,15 @@ private fun StudentBookingCard(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = onChat, shape = RoundedCornerShape(10.dp)) {
+                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Chat")
+                }
                 if (booking.status == BookingStatus.CONFIRMED) {
                     OutlinedButton(onClick = onJoinClass, shape = RoundedCornerShape(10.dp)) {
                         Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))

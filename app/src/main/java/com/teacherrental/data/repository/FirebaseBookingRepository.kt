@@ -3,9 +3,13 @@ package com.teacherrental.data.repository
 import com.teacherrental.core.common.AppResult
 import com.teacherrental.core.common.ErrorHandler
 import com.teacherrental.data.dto.BookingDto
+import com.teacherrental.data.dto.ChatMessageDto
 import com.teacherrental.data.dto.PaymentDto
 import com.teacherrental.data.dto.PayoutRequestDto
+import com.teacherrental.data.dto.PlatformSettingsDto
 import com.teacherrental.data.dto.ReviewDto
+import com.teacherrental.data.dto.toDomain
+import com.teacherrental.data.dto.toDto
 import com.teacherrental.data.mapper.toDomain
 import com.teacherrental.data.mapper.toDto
 import com.teacherrental.data.remote.FirestoreDataSource
@@ -15,7 +19,9 @@ import com.teacherrental.data.remote.RazorpaySuccessPayload
 import com.teacherrental.di.FirebaseModule
 import com.teacherrental.domain.model.Booking
 import com.teacherrental.domain.model.BookingStatus
+import com.teacherrental.domain.model.ChatMessage
 import com.teacherrental.domain.model.Payment
+import com.teacherrental.domain.model.PaymentStatus
 import com.teacherrental.domain.model.PayoutRequest
 import com.teacherrental.domain.model.PayoutStatus
 import com.teacherrental.domain.model.Review
@@ -26,12 +32,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
@@ -143,11 +151,64 @@ class FirebaseBookingRepository(
         durationHours: Double,
         hourlyRate: Double
     ): AppResult<Booking> {
-        // Direct client-side PAID writes are disabled in Firebase mode to prevent payment tampering.
-        // Use createRazorpayOrder + Razorpay Checkout + verifyRazorpayPayment instead.
-        return AppResult.Error(
-            "Online payments go through Razorpay checkout. Use the Book & Pay button to complete payment securely."
-        )
+        // Free Spark-tier demo checkout: creates the booking + clearly labeled demo payment record in Firestore.
+        // When PAYMENT_BACKEND_URL is configured, BookingViewModel routes through real Razorpay Checkout instead.
+        return try {
+            val settings = firestoreDataSource.getDocument(
+                FirebaseModule.Collections.SETTINGS,
+                FirebaseModule.Collections.PLATFORM_SETTINGS_DOC,
+                PlatformSettingsDto::class.java
+            )
+            val commissionPercent = settings?.brokeragePercent ?: 15.0
+            val total = Math.round(hourlyRate * durationHours * 100.0) / 100.0
+            val commission = Math.round(total * (commissionPercent / 100.0) * 100.0) / 100.0
+            val bookingId = "bk_${UUID.randomUUID().toString().take(8)}"
+            val paymentId = "pay_${UUID.randomUUID().toString().take(8)}"
+            val demoRef = "demo_pay_${UUID.randomUUID().toString().take(8)}"
+
+            val booking = Booking(
+                bookingId = bookingId,
+                studentId = studentId,
+                studentName = studentName,
+                teacherId = teacherId,
+                teacherName = teacherName,
+                subject = subject,
+                date = date,
+                time = time,
+                durationHours = durationHours,
+                totalAmount = total,
+                status = BookingStatus.PENDING
+            )
+            firestoreDataSource.setDocument(
+                FirebaseModule.Collections.BOOKINGS,
+                bookingId,
+                booking.toDto()
+            )
+
+            val payment = Payment(
+                paymentId = paymentId,
+                bookingId = bookingId,
+                studentName = studentName,
+                teacherName = teacherName,
+                amount = total,
+                commission = commission,
+                teacherNet = Math.round((total - commission) * 100.0) / 100.0,
+                status = PaymentStatus.PAID,
+                createdAt = todayLabel(),
+                teacherId = teacherId,
+                studentId = studentId,
+                gatewayOrderId = "demo_order_$bookingId",
+                gatewayPaymentId = demoRef
+            )
+            firestoreDataSource.setDocument(
+                FirebaseModule.Collections.PAYMENTS,
+                paymentId,
+                payment.toDto()
+            )
+            AppResult.Success(booking)
+        } catch (t: Throwable) {
+            AppResult.Error(ErrorHandler.toMessage(t, "Booking failed. Please try again."), t)
+        }
     }
 
     suspend fun createRazorpayOrder(
@@ -207,7 +268,7 @@ class FirebaseBookingRepository(
                 ?: return AppResult.Error("Booking not found.")
 
             val meetingLink = if (status == BookingStatus.CONFIRMED && existing.meetingLink.isNullOrBlank()) {
-                "https://meet.teacherrental.app/$bookingId"
+                "https://meet.jit.si/TeacherRental-$bookingId"
             } else existing.meetingLink
 
             val updated = existing.copy(status = status, meetingLink = meetingLink)
@@ -246,7 +307,7 @@ class FirebaseBookingRepository(
 
     override suspend fun generateMeetingLink(bookingId: String): AppResult<String> {
         return try {
-            val link = "https://meet.teacherrental.app/$bookingId-${(10..99).random()}"
+            val link = "https://meet.jit.si/TeacherRental-$bookingId-${(100..999).random()}"
             firestoreDataSource.updateFields(
                 FirebaseModule.Collections.BOOKINGS,
                 bookingId,
@@ -255,6 +316,64 @@ class FirebaseBookingRepository(
             AppResult.Success(link)
         } catch (t: Throwable) {
             AppResult.Error(ErrorHandler.toMessage(t, "Failed to generate meeting link."), t)
+        }
+    }
+
+    override suspend fun setMeetingLink(bookingId: String, link: String): AppResult<String> {
+        val trimmed = link.trim()
+        return try {
+            firestoreDataSource.updateFields(
+                FirebaseModule.Collections.BOOKINGS,
+                bookingId,
+                mapOf("meetingLink" to trimmed)
+            )
+            AppResult.Success(trimmed)
+        } catch (t: Throwable) {
+            AppResult.Error(ErrorHandler.toMessage(t, "Failed to save meeting link."), t)
+        }
+    }
+
+    override fun observeMessages(bookingId: String): Flow<List<ChatMessage>> {
+        return firestoreDataSource.observeSubcollection(
+            parentCollection = FirebaseModule.Collections.BOOKINGS,
+            parentDocId = bookingId,
+            subcollection = FirebaseModule.Collections.MESSAGES,
+            clazz = ChatMessageDto::class.java,
+            orderByField = "timestampMillis"
+        ).map { list -> list.map { it.toDomain() } }
+    }
+
+    override suspend fun sendMessage(
+        bookingId: String,
+        senderId: String,
+        senderName: String,
+        senderRole: String,
+        text: String
+    ): AppResult<Unit> {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return AppResult.Error("Message cannot be empty.")
+        return try {
+            val messageId = "msg_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+            val msg = ChatMessage(
+                messageId = messageId,
+                bookingId = bookingId,
+                senderId = senderId,
+                senderName = senderName,
+                senderRole = senderRole,
+                text = trimmed,
+                timestampMillis = System.currentTimeMillis(),
+                timeLabel = SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+            )
+            firestoreDataSource.setSubdocument(
+                parentCollection = FirebaseModule.Collections.BOOKINGS,
+                parentDocId = bookingId,
+                subcollection = FirebaseModule.Collections.MESSAGES,
+                documentId = messageId,
+                data = msg.toDto()
+            )
+            AppResult.Success(Unit)
+        } catch (t: Throwable) {
+            AppResult.Error(ErrorHandler.toMessage(t, "Failed to send message."), t)
         }
     }
 

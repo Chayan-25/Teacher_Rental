@@ -58,8 +58,11 @@ service cloud.firestore {
         resource.data.teacherId == request.auth.uid ||
         isAdmin()
       );
-      // Bookings are created by the payment backend after computing price server-side.
-      allow create: if false;
+      // Free Spark portfolio/demo mode: allow authenticated students to create their own bookings.
+      // When deploying real Razorpay Live Mode with payment-backend/, switch this back to `if false;`.
+      allow create: if isSignedIn()
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.totalAmount > 0;
       allow update: if isAdmin() || (
         isSignedIn() && (
           resource.data.studentId == request.auth.uid ||
@@ -70,6 +73,25 @@ service cloud.firestore {
         && request.resource.data.totalAmount == resource.data.totalAmount
       );
       allow delete: if isAdmin();
+
+      // Real-time in-app chat unlocked between the student, teacher, and admin.
+      match /messages/{messageId} {
+        function isBookingParticipant() {
+          let booking = get(/databases/$(database)/documents/bookings/$(bookingId)).data;
+          return isSignedIn() && (
+            booking.studentId == request.auth.uid ||
+            booking.teacherId == request.auth.uid ||
+            isAdmin()
+          );
+        }
+        allow read: if isBookingParticipant();
+        allow create: if isBookingParticipant()
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000;
+        allow update, delete: if isAdmin();
+      }
     }
 
     match /payments/{paymentId} {
@@ -78,8 +100,13 @@ service cloud.firestore {
         resource.data.teacherId == request.auth.uid ||
         isAdmin()
       );
-      // Payments can only be created by the verified Razorpay backend (Admin SDK).
-      allow create: if false;
+      // Free Spark portfolio/demo mode: allow creating demo payment records for own bookings.
+      // When deploying real Razorpay Live Mode with payment-backend/, switch this back to `if false;`.
+      allow create: if isSignedIn()
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.amount > 0
+        && request.resource.data.commission >= 0
+        && request.resource.data.teacherNet >= 0;
       allow update, delete: if isAdmin();
     }
 

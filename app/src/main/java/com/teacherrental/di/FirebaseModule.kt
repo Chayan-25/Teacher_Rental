@@ -36,6 +36,7 @@ object FirebaseModule {
         const val TEACHERS = "teachers"
         const val SUBJECTS = "subjects"
         const val BOOKINGS = "bookings"
+        const val MESSAGES = "messages"
         const val PAYMENTS = "payments"
         const val PAYOUTS = "payouts"
         const val REVIEWS = "reviews"

@@ -125,4 +125,45 @@ class FirestoreDataSource(
             }
         awaitClose { listener.remove() }
     }
+
+    suspend fun setSubdocument(
+        parentCollection: String,
+        parentDocId: String,
+        subcollection: String,
+        documentId: String,
+        data: Any
+    ) {
+        firestore.collection(parentCollection)
+            .document(parentDocId)
+            .collection(subcollection)
+            .document(documentId)
+            .set(data)
+            .await()
+    }
+
+    fun <T : Any> observeSubcollection(
+        parentCollection: String,
+        parentDocId: String,
+        subcollection: String,
+        clazz: Class<T>,
+        orderByField: String? = null
+    ): Flow<List<T>> = callbackFlow {
+        var query: Query = firestore.collection(parentCollection)
+            .document(parentDocId)
+            .collection(subcollection)
+        if (!orderByField.isNullOrBlank()) {
+            query = query.orderBy(orderByField, Query.Direction.ASCENDING)
+        }
+        val listener = query.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                trySend(emptyList())
+                return@addSnapshotListener
+            }
+            val items = snapshot?.documents?.mapNotNull { doc ->
+                runCatching { doc.toObject(clazz) }.getOrNull()
+            }.orEmpty()
+            trySend(items)
+        }
+        awaitClose { listener.remove() }
+    }
 }

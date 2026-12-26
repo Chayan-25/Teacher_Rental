@@ -5,6 +5,7 @@ import com.teacherrental.domain.model.ApplicationStatus
 import com.teacherrental.domain.model.AuditLogEntry
 import com.teacherrental.domain.model.Booking
 import com.teacherrental.domain.model.BookingStatus
+import com.teacherrental.domain.model.ChatMessage
 import com.teacherrental.domain.model.NotificationItem
 import com.teacherrental.domain.model.Payment
 import com.teacherrental.domain.model.PaymentStatus
@@ -169,7 +170,7 @@ object InMemoryDataStore {
                 durationHours = 1.0,
                 totalAmount = 500.0,
                 status = BookingStatus.CONFIRMED,
-                meetingLink = "https://meet.teacherrental.app/bk_101"
+                meetingLink = "https://meet.jit.si/TeacherRental-bk_101"
             ),
             Booking(
                 bookingId = "bk_102",
@@ -196,8 +197,33 @@ object InMemoryDataStore {
                 durationHours = 1.0,
                 totalAmount = 500.0,
                 status = BookingStatus.COMPLETED,
-                meetingLink = "https://meet.teacherrental.app/bk_103",
+                meetingLink = "https://meet.jit.si/TeacherRental-bk_103",
                 studentRated = false
+            )
+        )
+    )
+
+    val chatMessages = MutableStateFlow(
+        listOf(
+            ChatMessage(
+                messageId = "msg_01",
+                bookingId = "bk_101",
+                senderId = "tea_01",
+                senderName = "Digory Kirke",
+                senderRole = "TEACHER",
+                text = "Hi Aarav! Please keep your Calculus notebook ready before today's session.",
+                timestampMillis = 1735000000000L,
+                timeLabel = "04:45 PM"
+            ),
+            ChatMessage(
+                messageId = "msg_02",
+                bookingId = "bk_101",
+                senderId = "stu_01",
+                senderName = "Aarav Sharma",
+                senderRole = "STUDENT",
+                text = "Sure sir! I have a couple of doubts from integration by parts.",
+                timestampMillis = 1735000120000L,
+                timeLabel = "04:47 PM"
             )
         )
     )
