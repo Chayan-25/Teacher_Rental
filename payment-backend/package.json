@@ -1,0 +1,18 @@
+{
+  "name": "teacherrental-payment-backend",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Free serverless Razorpay backend for TeacherRental (Vercel Hobby tier, no Firebase Blaze required).",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "make-admin": "node scripts/make-admin.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "razorpay": "^2.9.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
